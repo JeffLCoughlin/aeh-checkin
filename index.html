@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="format-detection" content="telephone=no">
+<title>AEH gatherer check-in</title>
+<style>
+  :root { --bg:#F4F7FB; --surface:#fff; --text:#1D3557; --muted:#5B6B85; --line:#AEBCD0; --accent:#C92C39; --ink:#fff; --focus:#457B9D; --note:#FFF3D1; --noteink:#6B4700; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0F1A2B; --surface:#172740; --text:#E8EEF6; --muted:#A6B4C8; --line:#46597A; --accent:#D23B48; --focus:#7FB3D5; --note:#3A2D0C; --noteink:#F2C14E; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; -webkit-text-size-adjust:100%; }
+  main { width:min(100% - 2rem, 30rem); margin:0 auto; padding:1.2rem 0 2.5rem; display:grid; gap:1rem; }
+  header { border-top:5px solid var(--accent); background:var(--surface); padding:.7rem 1rem; font-weight:700; text-align:center; }
+  h1 { font-size:1.6rem; line-height:1.2; margin:0; }
+  p { margin:0; }
+  .card { background:var(--surface); border-radius:12px; padding:1rem; display:grid; gap:.5rem; }
+  label { font-weight:600; }
+  .opt, .small { color:var(--muted); font-weight:400; font-size:.92rem; }
+  input { width:100%; font:inherit; font-size:1.1rem; color:var(--text); background:var(--bg); border:1.5px solid var(--line); border-radius:9px; padding:.7rem .8rem; }
+  .btn { display:block; width:100%; min-height:56px; font:inherit; font-size:1.12rem; font-weight:700; text-align:center; text-decoration:none; border-radius:10px; cursor:pointer; padding:.85rem; border:0; background:var(--accent); color:var(--ink); }
+  .btn.alt { background:transparent; color:var(--text); border:2px solid var(--line); }
+  .btn:disabled { opacity:.55; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:.7rem; }
+  :focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
+  #ready:focus { outline:none; }
+  .link { font:inherit; background:none; border:0; padding:.6rem 0; color:var(--text); text-decoration:underline; cursor:pointer; text-align:left; }
+  .note { background:var(--note); color:var(--noteink); border-radius:10px; padding:.8rem .9rem; font-size:.97rem; }
+  pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; background:var(--bg); border-radius:9px; padding:.75rem .85rem; }
+  p a { color:inherit; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>Alliance for Equitable Healthcare</header>
+<main>
+  <h1>Gatherer check-in</h1>
+  <p>Want to record where you’re gathering, send a message, or send a photo? Here you go.</p>
+
+  <section id="step1" class="card">
+    <label for="name">Your name</label>
+    <input id="name" autocomplete="name" autocapitalize="words">
+    <label for="place">Place <span class="opt">optional, such as Poulsbo farmers market</span></label>
+    <input id="place" autocomplete="off" autocapitalize="words">
+    <p id="err" class="note" role="alert" hidden></p>
+    <div class="two">
+      <button class="btn" data-act="START">I’m starting</button>
+      <button class="btn" data-act="END">I’m done</button>
+    </div>
+    <button class="btn alt" data-act="MESSAGE">Send a message or photo</button>
+    <p class="small">Sharing your location is optional. If your phone asks, you can say no and still send.</p>
+  </section>
+
+  <section id="wait" class="card" aria-live="polite" hidden>
+    <p><strong>Finding your location…</strong></p>
+    <p class="small">This can take a few seconds. If your phone asks, choose whether to share your location.</p>
+    <button class="link" id="skip">Skip location</button>
+  </section>
+
+  <section id="step2" class="card" hidden>
+    <p><strong id="ready" tabindex="-1">Your text is ready</strong></p>
+    <pre id="preview"></pre>
+    <p id="locnote" class="note" hidden></p>
+    <a class="btn" id="send" href="#">Open my texting app</a>
+    <p class="small">Then tap Send in your texting app. Nothing goes to the Alliance until you do.</p>
+    <p class="small"><strong>Adding a message?</strong> Type it at the end of the text before you send.</p>
+    <p class="small"><strong>Sending a photo?</strong> Send this text first, then send the photo in the same conversation. If small writing needs to be readable, <a id="mail" href="#">email the photo</a> instead and choose full or actual size.</p>
+    <p class="small"><strong>Texting app didn’t open?</strong> Text this to <span style="white-space:nowrap">(360) 217-9390</span> yourself. <button class="link" id="copy" style="padding:0">Copy the text</button> <span id="copied" role="status"></span></p>
+    <button class="link" id="retry">Try my location again</button>
+    <button class="link" id="back">Go back or start over</button>
+  </section>
+
+  <p class="small">This page checks your location only when you tap a button. It doesn’t follow you, and it doesn’t save your location. Your name and place are remembered on this phone only. <button class="link" id="forget" style="padding:0">Forget them</button></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var NUMBER = '+13602179390';            // the Alliance's Google Voice number
+  var MAILBOX = 'board@allianceforequitablehealthcare.org';
+  var ROUGH_METERS = 150;                 // above this, tell the gatherer the location is only approximate
+  var $ = function (id) { return document.getElementById(id); };
+  var action = '', run = 0, tapped = null, text = '';
+
+  function load(k) { try { return localStorage.getItem('aeh-checkin-' + k) || ''; } catch (e) { return ''; } }
+  function save(k, v) { try { v ? localStorage.setItem('aeh-checkin-' + k, v) : localStorage.removeItem('aeh-checkin-' + k); } catch (e) {} }
+  function val(id) { return $(id).value.replace(/\s+/g, ' ').trim(); }
+  function show(id) { ['step1', 'wait', 'step2'].forEach(function (s) { $(s).hidden = s !== id; }); }
+
+  // iPhone and iPad expect "&body=", Android expects "?body=". An iPad can call itself a Mac.
+  function smsLink(text) {
+    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    return 'sms:' + NUMBER + (ios ? '&' : '?') + 'body=' + encodeURIComponent(text);
+  }
+
+  function finish(pos, why, blocked) {
+    var lines = ['AEH ' + action, 'Name: ' + val('name')];
+    if (val('place')) lines.push('Place: ' + val('place'));
+    // Phones put a special narrow space before AM/PM, which can split a text into many pieces. Use a plain one.
+    lines.push('Time: ' + tapped.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/[\u202F\u00A0]/g, ' '));
+    var note = '';
+    if (pos) {
+      var m = Math.round(pos.coords.accuracy);
+      lines.push('Location: ' + pos.coords.latitude.toFixed(5) + ', ' + pos.coords.longitude.toFixed(5) + ' (within ' + m + ' m)');
+      if (m > ROUGH_METERS) note = 'Your phone gave only a rough location. Stepping outside and trying again may help.' + (val('place') ? '' : ' You can also go back and type the place.');
+    } else {
+      lines.push('Location: not shared');
+      note = why + (val('place') ? '' : ' You can send now, or go back and add the place.');
+    }
+    text = lines.join('\n');
+    if (action === 'MESSAGE') text += '\nMessage: ';
+    $('preview').textContent = text;
+    $('locnote').textContent = note; $('locnote').hidden = !note;
+    $('send').href = smsLink(text);
+    $('mail').href = 'mailto:' + MAILBOX + '?subject=' + encodeURIComponent('AEH photo from ' + val('name')) + '&body=' + encodeURIComponent(text.replace(/\n/g, '\r\n') + '\r\n');
+    $('retry').hidden = !!blocked; $('copied').textContent = '';
+    show('step2'); $('ready').focus();
+  }
+
+  function locate() {
+    var mine = ++run;
+    var done = function (pos, why, blocked) { if (mine === run) { run++; finish(pos, why, blocked); } };
+    if (!navigator.geolocation) { done(null, 'This browser can’t share a location.', true); return; }
+    show('wait');
+    var ask = function (precise) {
+      navigator.geolocation.getCurrentPosition(
+        function (p) { done(p); },
+        function (e) {
+          if (e.code === 1) done(null, 'Location is off for this page. To share it, open this page in Safari or Chrome and allow location.', true);
+          else if (precise && mine === run) ask(false);      // no GPS lock, so settle for a rougher location
+          else done(null, 'Your phone couldn’t find your location.');
+        },
+        precise ? { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 } : { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+    };
+    ask(true);
+  }
+
+  // The place is kept for one shift so "I'm done" has it too, then cleared so yesterday's place is never sent.
+  function freshPlace() {
+    var at = +load('place-at');
+    if (at && Date.now() - at > 12 * 3600 * 1000) { save('place', ''); save('place-at', ''); $('place').value = ''; }
+  }
+  freshPlace(); $('place').value = load('place');
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    freshPlace();
+    // Coming back much later: don't offer an old time and location.
+    if (!$('step2').hidden && Date.now() - tapped > 10 * 60 * 1000) show('step1');
+  });
+
+  $('name').value = load('name');
+  document.querySelectorAll('[data-act]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!val('name')) { $('err').textContent = 'Please type your name first.'; $('err').hidden = false; $('name').focus(); return; }
+      $('err').hidden = true;
+      save('name', val('name'));
+      save('place', val('place')); save('place-at', val('place') ? String(Date.now()) : '');
+      action = b.dataset.act; tapped = new Date(); locate();
+    });
+  });
+  $('skip').addEventListener('click', function () { run++; finish(null, 'You skipped the location.'); });
+  $('retry').addEventListener('click', locate);
+  $('back').addEventListener('click', function () { show('step1'); });
+  $('copy').addEventListener('click', function () {
+    var no = function () { $('copied').textContent = 'Press and hold the text above to copy it.'; };
+    try { navigator.clipboard.writeText(text).then(function () { $('copied').textContent = 'Copied.'; }, no); } catch (e) { no(); }
+  });
+  $('forget').addEventListener('click', function () { run++; ['name', 'place', 'place-at'].forEach(function (k) { save(k, ''); }); $('name').value = ''; $('place').value = ''; show('step1'); });
+})();
+</script>
+</body>
+</html>
